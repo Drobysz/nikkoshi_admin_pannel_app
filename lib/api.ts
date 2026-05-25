@@ -28,7 +28,7 @@ function apiBaseUrl() {
     return DEFAULT_API_URL;
   }
 
-  return configured.endsWith("/api") ? configured : `${configured}/api`;
+  return configured.endsWith("/nikko_api") ? configured : `${configured}/nikko_api`;
 }
 
 function redirectToLogin() {
