@@ -5,12 +5,15 @@ export type User = {
   updated_at?: string;
 };
 
+export type LanguageCode = "en" | "fr" | "ja";
+
 export type Paragraph = {
   id?: number;
   article_id?: number;
   title: string;
   text: string;
   order: number;
+  language?: LanguageCode | string;
   created_at?: string;
   updated_at?: string;
 };
@@ -20,6 +23,7 @@ export type Timeline = {
   article_id?: number;
   year: number | string;
   event: string;
+  language?: LanguageCode | string;
   created_at?: string;
   updated_at?: string;
 };

@@ -9,10 +9,17 @@ import {
   type ApiCollection,
   type ApiResource,
   type Article,
+  type LanguageCode,
   type Paragraph,
   type Timeline,
   type User,
 } from "@/types/api";
+
+const languages = [
+  { code: "en", label: "EN" },
+  { code: "fr", label: "FR" },
+  { code: "ja", label: "JA" },
+] satisfies Array<{ code: LanguageCode; label: string }>;
 
 type ArticleFormValues = {
   title: string;
@@ -30,16 +37,32 @@ const emptyArticle: ArticleFormValues = {
   author_id: "",
 };
 
-const emptyParagraph = (): Paragraph => ({
+const emptyParagraph = (language: LanguageCode = "en"): Paragraph => ({
   title: "",
   text: "",
   order: 1,
+  language,
 });
 
-const emptyTimeline = (): Timeline => ({
+const emptyTimeline = (language: LanguageCode = "en"): Timeline => ({
   year: "",
   event: "",
+  language,
 });
+
+function normalizeLanguage(language?: string): LanguageCode {
+  return languages.some((item) => item.code === language)
+    ? (language as LanguageCode)
+    : "en";
+}
+
+function paragraphLanguage(paragraph: Paragraph): LanguageCode {
+  return normalizeLanguage(paragraph.language);
+}
+
+function timelineLanguage(timeline: Timeline): LanguageCode {
+  return normalizeLanguage(timeline.language);
+}
 
 export default function ArticleForm({ articleId }: { articleId?: number }) {
   const router = useRouter();
@@ -49,6 +72,10 @@ export default function ArticleForm({ articleId }: { articleId?: number }) {
   const [values, setValues] = useState<ArticleFormValues>(emptyArticle);
   const [paragraphs, setParagraphs] = useState<Paragraph[]>([emptyParagraph()]);
   const [timelines, setTimelines] = useState<Timeline[]>([emptyTimeline()]);
+  const [activeParagraphLanguage, setActiveParagraphLanguage] =
+    useState<LanguageCode>("en");
+  const [activeTimelineLanguage, setActiveTimelineLanguage] =
+    useState<LanguageCode>("en");
   const [removedParagraphIds, setRemovedParagraphIds] = useState<number[]>([]);
   const [removedTimelineIds, setRemovedTimelineIds] = useState<number[]>([]);
   const [coverFile, setCoverFile] = useState<File | null>(null);
@@ -61,12 +88,60 @@ export default function ArticleForm({ articleId }: { articleId?: number }) {
     return article ? articleImageUrl(article) : null;
   }, [article]);
 
+  const visibleParagraphs = useMemo(
+    () =>
+      paragraphs
+        .map((paragraph, index) => ({ paragraph, index }))
+        .filter(
+          ({ paragraph }) =>
+            paragraphLanguage(paragraph) === activeParagraphLanguage,
+        )
+        .sort(
+          (a, b) =>
+            Number(a.paragraph.order) - Number(b.paragraph.order) ||
+            a.index - b.index,
+        ),
+    [activeParagraphLanguage, paragraphs],
+  );
+
+  const visibleTimelines = useMemo(
+    () =>
+      timelines
+        .map((timeline, index) => ({ timeline, index }))
+        .filter(
+          ({ timeline }) => timelineLanguage(timeline) === activeTimelineLanguage,
+        )
+        .sort(
+          (a, b) =>
+            Number(a.timeline.year || 0) - Number(b.timeline.year || 0) ||
+            a.index - b.index,
+        ),
+    [activeTimelineLanguage, timelines],
+  );
+
   async function loadArticle(id: number) {
     const response = await apiRequest<ApiResource<Article>>(`/articles/${id}`);
     const loadedArticle = unwrapData<Article>(response);
-    const loadedParagraphs = [...(loadedArticle.paragraphs ?? [])].sort(
-      (a, b) => Number(a.order) - Number(b.order),
-    );
+    const loadedParagraphs = [...(loadedArticle.paragraphs ?? [])]
+      .map((paragraph) => ({
+        ...paragraph,
+        language: normalizeLanguage(paragraph.language),
+      }))
+      .sort(
+        (a, b) =>
+          paragraphLanguage(a).localeCompare(paragraphLanguage(b)) ||
+          Number(a.order) - Number(b.order),
+      );
+    const loadedTimelines = [...(loadedArticle.timelines ?? [])]
+      .map((timeline) => ({
+        ...timeline,
+        language: normalizeLanguage(timeline.language),
+      }))
+      .sort(
+        (a, b) =>
+          timelineLanguage(a).localeCompare(timelineLanguage(b)) ||
+          Number(a.year || 0) - Number(b.year || 0),
+      );
 
     setArticle(loadedArticle);
     setValues({
@@ -80,9 +155,7 @@ export default function ArticleForm({ articleId }: { articleId?: number }) {
     });
     setParagraphs(loadedParagraphs.length ? loadedParagraphs : [emptyParagraph()]);
     setTimelines(
-      loadedArticle.timelines?.length
-        ? loadedArticle.timelines
-        : [emptyTimeline()],
+      loadedTimelines.length ? loadedTimelines : [emptyTimeline()],
     );
     setRemovedParagraphIds([]);
     setRemovedTimelineIds([]);
@@ -163,6 +236,31 @@ export default function ArticleForm({ articleId }: { articleId?: number }) {
     );
   }
 
+  function nextParagraphOrder(items: Paragraph[], language: LanguageCode) {
+    const orders = items
+      .filter((paragraph) => paragraphLanguage(paragraph) === language)
+      .map((paragraph) => Number(paragraph.order) || 0);
+
+    return orders.length ? Math.max(...orders) + 1 : 1;
+  }
+
+  function addParagraph() {
+    setParagraphs((current) => [
+      ...current,
+      {
+        ...emptyParagraph(activeParagraphLanguage),
+        order: nextParagraphOrder(current, activeParagraphLanguage),
+      },
+    ]);
+  }
+
+  function addTimeline() {
+    setTimelines((current) => [
+      ...current,
+      emptyTimeline(activeTimelineLanguage),
+    ]);
+  }
+
   function removeParagraph(index: number) {
     setParagraphs((current) => {
       const paragraph = current[index];
@@ -171,7 +269,7 @@ export default function ArticleForm({ articleId }: { articleId?: number }) {
       }
 
       const next = current.filter((_, itemIndex) => itemIndex !== index);
-      return next.length ? next : [emptyParagraph()];
+      return next.length ? next : [emptyParagraph(activeParagraphLanguage)];
     });
   }
 
@@ -183,23 +281,42 @@ export default function ArticleForm({ articleId }: { articleId?: number }) {
       }
 
       const next = current.filter((_, itemIndex) => itemIndex !== index);
-      return next.length ? next : [emptyTimeline()];
+      return next.length ? next : [emptyTimeline(activeTimelineLanguage)];
     });
   }
 
   function moveParagraph(index: number, direction: -1 | 1) {
     setParagraphs((current) => {
-      const target = index + direction;
-      if (target < 0 || target >= current.length) {
+      const language = paragraphLanguage(current[index]);
+      const group = current
+        .map((paragraph, itemIndex) => ({ paragraph, itemIndex }))
+        .filter(({ paragraph }) => paragraphLanguage(paragraph) === language)
+        .sort(
+          (a, b) =>
+            Number(a.paragraph.order) - Number(b.paragraph.order) ||
+            a.itemIndex - b.itemIndex,
+        );
+      const position = group.findIndex((item) => item.itemIndex === index);
+      const target = position + direction;
+
+      if (position < 0 || target < 0 || target >= group.length) {
         return current;
       }
 
-      const next = [...current];
-      [next[index], next[target]] = [next[target], next[index]];
-      return next.map((paragraph, itemIndex) => ({
-        ...paragraph,
-        order: itemIndex + 1,
-      }));
+      const reordered = [...group];
+      [reordered[position], reordered[target]] = [
+        reordered[target],
+        reordered[position],
+      ];
+      const orderByIndex = new Map(
+        reordered.map((item, itemIndex) => [item.itemIndex, itemIndex + 1]),
+      );
+
+      return current.map((paragraph, itemIndex) =>
+        orderByIndex.has(itemIndex)
+          ? { ...paragraph, order: orderByIndex.get(itemIndex) as number }
+          : paragraph,
+      );
     });
   }
 
@@ -246,11 +363,19 @@ export default function ArticleForm({ articleId }: { articleId?: number }) {
       formData.append(`paragraphs[${index}][title]`, paragraph.title.trim());
       formData.append(`paragraphs[${index}][text]`, paragraph.text.trim());
       formData.append(`paragraphs[${index}][order]`, String(paragraph.order));
+      formData.append(
+        `paragraphs[${index}][language]`,
+        paragraphLanguage(paragraph),
+      );
     });
 
     timelines.forEach((timeline, index) => {
       formData.append(`timelines[${index}][year]`, String(timeline.year));
       formData.append(`timelines[${index}][event]`, timeline.event.trim());
+      formData.append(
+        `timelines[${index}][language]`,
+        timelineLanguage(timeline),
+      );
     });
   }
 
@@ -267,6 +392,7 @@ export default function ArticleForm({ articleId }: { articleId?: number }) {
           title: paragraph.title.trim(),
           text: paragraph.text.trim(),
           order: Number(paragraph.order),
+          language: paragraphLanguage(paragraph),
         };
 
         return paragraph.id
@@ -294,6 +420,7 @@ export default function ArticleForm({ articleId }: { articleId?: number }) {
         const body = {
           year: Number(timeline.year),
           event: timeline.event.trim(),
+          language: timelineLanguage(timeline),
         };
 
         return timeline.id
@@ -460,139 +587,166 @@ export default function ArticleForm({ articleId }: { articleId?: number }) {
       </section>
 
       <section className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <h2 className="text-base font-semibold text-slate-950">Paragraphs</h2>
+          <LanguageTabs
+            activeLanguage={activeParagraphLanguage}
+            counts={languages.map(({ code }) => ({
+              code,
+              count: paragraphs.filter(
+                (paragraph) => paragraphLanguage(paragraph) === code,
+              ).length,
+            }))}
+            onChange={setActiveParagraphLanguage}
+          />
           <button
             type="button"
-            onClick={() =>
-              setParagraphs((current) => [
-                ...current,
-                { ...emptyParagraph(), order: current.length + 1 },
-              ])
-            }
+            onClick={addParagraph}
             className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             Add paragraph
           </button>
         </div>
         <div className="mt-4 space-y-4">
-          {paragraphs.map((paragraph, index) => (
-            <div
-              key={paragraph.id ?? `new-${index}`}
-              className="rounded-md border border-slate-200 p-4"
-            >
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-sm font-semibold text-slate-700">
-                  Paragraph {index + 1}
-                </p>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => moveParagraph(index, -1)}
-                    className="small-button"
-                  >
-                    Up
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => moveParagraph(index, 1)}
-                    className="small-button"
-                  >
-                    Down
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => removeParagraph(index)}
-                    className="small-danger-button"
-                  >
-                    Remove
-                  </button>
+          {visibleParagraphs.length ? (
+            visibleParagraphs.map(({ paragraph, index }, visibleIndex) => (
+              <div
+                key={paragraph.id ?? `new-${index}`}
+                className="rounded-md border border-slate-200 p-4"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-sm font-semibold text-slate-700">
+                    Paragraph {visibleIndex + 1} ({activeParagraphLanguage})
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => moveParagraph(index, -1)}
+                      className="small-button"
+                    >
+                      Up
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveParagraph(index, 1)}
+                      className="small-button"
+                    >
+                      Down
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeParagraph(index)}
+                      className="small-danger-button"
+                    >
+                      Remove
+                    </button>
+                  </div>
                 </div>
-              </div>
-              <div className="mt-4 grid gap-4 md:grid-cols-[1fr_120px]">
-                <Field label="Title">
-                  <input
-                    value={paragraph.title}
-                    onChange={(event) =>
-                      updateParagraph(index, "title", event.target.value)
-                    }
-                    className="form-input"
-                  />
-                </Field>
-                <Field label="Order">
-                  <input
-                    type="number"
-                    value={paragraph.order}
-                    onChange={(event) =>
-                      updateParagraph(index, "order", event.target.value)
-                    }
-                    className="form-input"
-                  />
-                </Field>
-                <div className="md:col-span-2">
-                  <Field label="Text">
-                    <textarea
-                      value={paragraph.text}
+                <div className="mt-4 grid gap-4 md:grid-cols-[1fr_120px]">
+                  <Field label="Title">
+                    <input
+                      value={paragraph.title}
                       onChange={(event) =>
-                        updateParagraph(index, "text", event.target.value)
+                        updateParagraph(index, "title", event.target.value)
                       }
-                      className="form-input min-h-32 resize-y"
+                      className="form-input"
                     />
                   </Field>
+                  <Field label="Order">
+                    <input
+                      type="number"
+                      value={paragraph.order}
+                      onChange={(event) =>
+                        updateParagraph(index, "order", event.target.value)
+                      }
+                      className="form-input"
+                    />
+                  </Field>
+                  <div className="md:col-span-2">
+                    <Field label="Text">
+                      <textarea
+                        value={paragraph.text}
+                        onChange={(event) =>
+                          updateParagraph(index, "text", event.target.value)
+                        }
+                        className="form-input min-h-32 resize-y"
+                      />
+                    </Field>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            ))
+          ) : (
+            <p className="rounded-md border border-dashed border-slate-300 px-4 py-5 text-sm text-slate-500">
+              No paragraphs for {activeParagraphLanguage.toUpperCase()} yet.
+            </p>
+          )}
         </div>
       </section>
 
       <section className="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <h2 className="text-base font-semibold text-slate-950">Timeline</h2>
+          <LanguageTabs
+            activeLanguage={activeTimelineLanguage}
+            counts={languages.map(({ code }) => ({
+              code,
+              count: timelines.filter(
+                (timeline) => timelineLanguage(timeline) === code,
+              ).length,
+            }))}
+            onChange={setActiveTimelineLanguage}
+          />
           <button
             type="button"
-            onClick={() => setTimelines((current) => [...current, emptyTimeline()])}
+            onClick={addTimeline}
             className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             Add event
           </button>
         </div>
         <div className="mt-4 space-y-4">
-          {timelines.map((timeline, index) => (
-            <div
-              key={timeline.id ?? `new-${index}`}
-              className="grid gap-4 rounded-md border border-slate-200 p-4 md:grid-cols-[140px_1fr_auto]"
-            >
-              <Field label="Year">
-                <input
-                  type="number"
-                  value={timeline.year}
-                  onChange={(event) =>
-                    updateTimeline(index, "year", event.target.value)
-                  }
-                  className="form-input"
-                />
-              </Field>
-              <Field label="Event">
-                <input
-                  value={timeline.event}
-                  onChange={(event) =>
-                    updateTimeline(index, "event", event.target.value)
-                  }
-                  className="form-input"
-                />
-              </Field>
-              <div className="flex items-end">
-                <button
-                  type="button"
-                  onClick={() => removeTimeline(index)}
-                  className="small-danger-button h-9"
-                >
-                  Remove
-                </button>
+          {visibleTimelines.length ? (
+            visibleTimelines.map(({ timeline, index }) => (
+              <div
+                key={timeline.id ?? `new-${index}`}
+                className="grid gap-4 rounded-md border border-slate-200 p-4 md:grid-cols-[140px_1fr_auto]"
+              >
+                <Field label="Year">
+                  <input
+                    type="number"
+                    value={timeline.year}
+                    onChange={(event) =>
+                      updateTimeline(index, "year", event.target.value)
+                    }
+                    className="form-input"
+                  />
+                </Field>
+                <Field label="Event">
+                  <input
+                    value={timeline.event}
+                    onChange={(event) =>
+                      updateTimeline(index, "event", event.target.value)
+                    }
+                    className="form-input"
+                  />
+                </Field>
+                <div className="flex items-end">
+                  <button
+                    type="button"
+                    onClick={() => removeTimeline(index)}
+                    className="small-danger-button h-9"
+                  >
+                    Remove
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            ))
+          ) : (
+            <p className="rounded-md border border-dashed border-slate-300 px-4 py-5 text-sm text-slate-500">
+              No timeline events for {activeTimelineLanguage.toUpperCase()} yet.
+            </p>
+          )}
         </div>
       </section>
 
@@ -612,6 +766,41 @@ export default function ArticleForm({ articleId }: { articleId?: number }) {
         </button>
       </div>
     </form>
+  );
+}
+
+function LanguageTabs({
+  activeLanguage,
+  counts,
+  onChange,
+}: {
+  activeLanguage: LanguageCode;
+  counts: Array<{ code: LanguageCode; count: number }>;
+  onChange: (language: LanguageCode) => void;
+}) {
+  return (
+    <div className="flex rounded-md border border-slate-300 bg-slate-50 p-1">
+      {languages.map((language) => {
+        const count = counts.find((item) => item.code === language.code)?.count ?? 0;
+        const isActive = activeLanguage === language.code;
+
+        return (
+          <button
+            key={language.code}
+            type="button"
+            onClick={() => onChange(language.code)}
+            className={`rounded px-3 py-1.5 text-xs font-semibold transition ${
+              isActive
+                ? "bg-white text-slate-950 shadow-sm"
+                : "text-slate-500 hover:text-slate-800"
+            }`}
+            aria-pressed={isActive}
+          >
+            {language.label} ({count})
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
